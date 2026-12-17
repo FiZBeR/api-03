@@ -2,6 +2,7 @@ package com.proyecto.repaso.pedidos_y_colas_de_despacho.services;
 
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.dtos.*;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.exceptions.PedidoNoEncontradoException;
+import com.proyecto.repaso.pedidos_y_colas_de_despacho.helpers.Helpers;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.DetallePedido;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.EstadoPedido;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.Pedido;
@@ -13,6 +14,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.*;
+
+import static com.proyecto.repaso.pedidos_y_colas_de_despacho.helpers.Helpers.convertirAPedidoResponse;
 
 @Service
 public class PedidoServiceImple implements PedidoService{
@@ -35,9 +38,18 @@ public class PedidoServiceImple implements PedidoService{
 
     }
 
+
+
+    //------------------------------------ Listo ----------------------------------------
     @Override
     @Transactional
     public PedidoResponse crearPedido(CrearPedidoRequest request){
+
+        // Validar datos
+        if(request == null){
+            throw new IllegalArgumentException("La request no es valida");
+        }
+
         if(request.nombreCliente() == null || request.nombreCliente().isBlank()) {
             throw new IllegalArgumentException("El nombre del cliente es obligatorio");
         }
@@ -50,49 +62,58 @@ public class PedidoServiceImple implements PedidoService{
             throw new IllegalArgumentException("El detalle del pedido es obligatorio");
         }
 
+        // Normalizar nombre del cliente
         String clienteNombre = request.nombreCliente().strip();
 
+        // Crear Detalles
         Pedido pd = new Pedido(clienteNombre, request.prioridad());
-
         for (DetallePedidoRequest dr : request.detalles()) {
             DetallePedido detalle = new DetallePedido(
                     dr.nombreProducto(), dr.cantidad(), dr.precioUnitario());
             pd.agregarDetalle(detalle);
         }
 
+        // Guardar en Base de datos y en la cola de despacho
         repo.save(pd);
-
         colaDespacho.offer(pd);
 
+        // Crear evento para la bitacora
         EventoBitacoraResponse eb = new EventoBitacoraResponse(LocalDateTime.now(), pd.getId(), null, EstadoPedido.PENDIENTE, clienteNombre);
 
+        // Comprobar que la bitacora tiene espacio
         if (bitacora.size() == LIMITE_BITACORA) {
             bitacora.removeLast();
         }
 
+        // Agregar evento a la bitacora
         bitacora.addFirst(eb);
 
-        List<DetallePedidoResponse> bitacora = convertirDetalles(pd);
-
-        PedidoResponse pr = new PedidoResponse(pd.getId(), pd.getNombreCliente(), pd.getPrioridad(),
-                pd.getEstado(), pd.getFechaCreacion(), pd.getTotal(), bitacora);
-        return pr;
+        // Convertir respuesta al tipo de return
+        return convertirAPedidoResponse(pd);
     }
 
+
+
+
+    //------------------------------------- Listo ----------------------------------------
     @Override
     @Transactional(readOnly = true)
     public PedidoResponse obtenerPorId(Long id){
-        if(id == null || id == 0){
+        // Validar el id
+        if(id == null || id <= 0){
             throw new IllegalArgumentException("El Id no es valido");
         }
 
+        // Buscar el Id
         Pedido pedido = repo.findByIdConDetalles(id).orElseThrow(() -> new PedidoNoEncontradoException("No existe el pedido con id: " + id));
-        List<DetallePedidoResponse> bitacora = convertirDetalles(pedido);
 
-        return new PedidoResponse(pedido.getId(), pedido.getNombreCliente(), pedido.getPrioridad(),
-                pedido.getEstado(), pedido.getFechaCreacion(), pedido.getTotal(), bitacora);
+        // Convertir a PedidoResponse
+        return convertirAPedidoResponse(pedido);
     }
 
+
+
+    //-----------------------------------------------------------------------------
     @Override
     @Transactional(readOnly = true)
     public Page<PedidoResumenResponse> listarPorEstado(EstadoPedido estado, Pageable pageable){
@@ -118,17 +139,25 @@ public class PedidoServiceImple implements PedidoService{
 
     }
 
+
+
+    //-------------------------------------- Listo ---------------------------------------
     @Override
+    @Transactional(readOnly = true)
     public Optional<PedidoResponse> verSiguienteEnCola(){
-        Pedido pedido = Optional.ofNullable(colaDespacho.peek()).orElseThrow(() -> new PedidoNoEncontradoException("El pedido no encontrado"));
-        List<DetallePedidoResponse> bitacora = convertirDetalles(pedido);
+        Pedido siguiente = colaDespacho.peek();
 
-        PedidoResponse pdr = new PedidoResponse(pedido.getId(), pedido.getNombreCliente(), pedido.getPrioridad(),
-                pedido.getEstado(), pedido.getFechaCreacion(), pedido.getTotal(), bitacora);
+        if(siguiente == null){
+            return Optional.empty();
+        }
 
-        return Optional.ofNullable(pdr);
+        return repo.findByIdConDetalles(siguiente.getId())
+                .map(Helpers::convertirAPedidoResponse);
     }
 
+
+
+    //---------------------------------------- Listo -------------------------------------
     @Override
     @Transactional
     public Optional<PedidoResponse> despacharSiguienteParaPreparacion(){
@@ -138,53 +167,80 @@ public class PedidoServiceImple implements PedidoService{
             return Optional.empty();
         }
 
-        EstadoPedido epa = pd.getEstado();
-        pd.avanzarEstado();
+        Pedido pedido = repo.findByIdConDetalles(pd.getId())
+                .orElseThrow(() -> new PedidoNoEncontradoException("No existe el pedido"));
 
-        repo.save(pd);
+        EstadoPedido estadoAnterior = pedido.getEstado();
+        pedido.avanzarEstado();
+        Pedido pedidoActual = repo.save(pedido);
 
-        EventoBitacoraResponse eb = new EventoBitacoraResponse(LocalDateTime.now(), pd.getId(), epa, pd.getEstado(), pd.getNombreCliente());
-
-        if (bitacora.size() == LIMITE_BITACORA) {
-            bitacora.removeLast();
-        }
-
-        bitacora.addFirst(eb);
-
-        List<DetallePedidoResponse> bitacora = convertirDetalles(pd);
-        PedidoResponse pdr = new PedidoResponse(pd.getId(), pd.getNombreCliente(), pd.getPrioridad(),
-                pd.getEstado(), pd.getFechaCreacion(), pd.getTotal(), bitacora);
-
-        return Optional.ofNullable(pdr);
+        registrarEvento(pedidoActual.getId(), estadoAnterior, pedidoActual.getEstado(), pedidoActual.getNombreCliente());
+        return Optional.of(convertirAPedidoResponse(pd));
 
     }
 
+
+
+    //----------------------------------------- Listo ------------------------------------
     @Override
     @Transactional
     public PedidoResponse avanzarEstado(Long id){
 
+        if(id == null || id <= 0) {
+            throw new IllegalArgumentException("El Id es obligatorio");
+        }
+
+        Pedido pedido = repo.findByIdConDetalles(id)
+                .orElseThrow(() -> new PedidoNoEncontradoException("El pedido no existe"));
+
+        EstadoPedido estadoAnterior = pedido.getEstado();
+        pedido.avanzarEstado();
+        if(estadoAnterior == EstadoPedido.PENDIENTE) {
+            colaDespacho.remove(pedido);
+        }
+
+        Pedido pedidoAct = repo.save(pedido);
+        registrarEvento(pedidoAct.getId(), estadoAnterior, pedidoAct.getEstado(), pedidoAct.getNombreCliente());
+        return convertirAPedidoResponse(pedido);
     }
 
+
+
+    //------------------------------------------ Listo -----------------------------------
     @Override
     @Transactional
     public PedidoResponse cancelarPedido(Long id){
 
+        if(id == null || id <= 0) {
+            throw new IllegalArgumentException("El Id es obligatorio");
+        }
+
+        Pedido pedido = repo.findByIdConDetalles(id)
+                .orElseThrow(() -> new PedidoNoEncontradoException("El pedido no existe"));
+
+        EstadoPedido estadoAnterior = pedido.getEstado();
+        pedido.cancelarPedido();
+        colaDespacho.remove(pedido);
+
+        Pedido pedidoAct = repo.save(pedido);
+        registrarEvento(pedidoAct.getId(), estadoAnterior, pedidoAct.getEstado(), pedidoAct.getNombreCliente());
+        return convertirAPedidoResponse(pedido);
     }
 
+
+
+    //------------------------------------------------------------------------------------
     @Override
     public List<EventoBitacoraResponse> obtenerBitacoraReciente(){
         return List.copyOf(bitacora);
     }
 
-    private List<DetallePedidoResponse> convertirDetalles(Pedido pd){
-        List<DetallePedidoResponse> bitacoraResponse = new ArrayList<>();
-
-        for(DetallePedido dp : pd.getDetalles()){
-            DetallePedidoResponse bita = new DetallePedidoResponse(dp.getId(), dp.getNombreProducto(), dp.getCantidad(), dp.getPrecioUnitario(), dp.subTotal());
-            bitacoraResponse.add(bita);
+    private void registrarEvento(Long pedidoId, EstadoPedido anterior, EstadoPedido nuevo, String cliente) {
+        EventoBitacoraResponse evento = new EventoBitacoraResponse(
+                LocalDateTime.now(), pedidoId, anterior, nuevo, cliente);
+        if (bitacora.size() == LIMITE_BITACORA) {
+            bitacora.removeLast();
         }
-
-        return bitacoraResponse;
+        bitacora.addFirst(evento);
     }
-
 }
