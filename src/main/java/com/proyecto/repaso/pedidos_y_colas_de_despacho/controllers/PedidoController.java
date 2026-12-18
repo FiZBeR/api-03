@@ -39,11 +39,11 @@ public class PedidoController {
         return ResponseEntity.status(HttpStatusCode.valueOf(200)).body(pedidoResponse);
     }
 
-    @GetMapping("?estado=PENDIENTE&page=0&size=10")
-    public ResponseEntity<Page<PedidoResumenResponse>> listarPorEstado(@PathVariable EstadoPedido estado,
-                                                                       @PageableDefault(size = 10, sort = "fechaCreacion", direction = Sort.Direction.DESC) Pageable pageable){
-        Page<PedidoResumenResponse> pedidosPorEstado = pedidoServ.listarPorEstado(estado, pageable);
-        return ResponseEntity.status(HttpStatusCode.valueOf(200)).body(pedidosPorEstado);
+    @GetMapping
+    public ResponseEntity<Page<PedidoResumenResponse>> listarPorEstado(
+            @RequestParam EstadoPedido estado,
+            @PageableDefault(size = 10, sort = "fechaCreacion", direction = Sort.Direction.DESC) Pageable pageable) {
+        return ResponseEntity.ok(pedidoServ.listarPorEstado(estado, pageable));
     }
 
     @GetMapping("/cola/siguiente")

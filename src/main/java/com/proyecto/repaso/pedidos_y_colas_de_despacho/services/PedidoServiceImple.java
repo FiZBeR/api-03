@@ -7,6 +7,7 @@ import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.DetallePedido;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.EstadoPedido;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.Pedido;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.repositories.PedidoRepository;
+import jakarta.annotation.PostConstruct;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -39,6 +40,12 @@ public class PedidoServiceImple implements PedidoService{
     }
 
 
+    @PostConstruct
+    void cargarColaDesdeBaseDeDatos() {
+        List<Pedido> pendientes = repo.findByEstadoConDetalles(EstadoPedido.PENDIENTE);
+        colaDespacho.addAll(pendientes);
+    }
+
 
     //------------------------------------ Listo ----------------------------------------
     @Override
@@ -68,17 +75,20 @@ public class PedidoServiceImple implements PedidoService{
         // Crear Detalles
         Pedido pd = new Pedido(clienteNombre, request.prioridad());
         for (DetallePedidoRequest dr : request.detalles()) {
+            if (dr == null || dr.cantidad() == null) {
+                throw new IllegalArgumentException("El detalle del pedido no es valido");
+            }
             DetallePedido detalle = new DetallePedido(
                     dr.nombreProducto(), dr.cantidad(), dr.precioUnitario());
             pd.agregarDetalle(detalle);
         }
 
         // Guardar en Base de datos y en la cola de despacho
-        repo.save(pd);
-        colaDespacho.offer(pd);
+        Pedido pedidoGuardado = repo.save(pd);
+        colaDespacho.offer(pedidoGuardado);
 
         // Crear evento para la bitacora
-        EventoBitacoraResponse eb = new EventoBitacoraResponse(LocalDateTime.now(), pd.getId(), null, EstadoPedido.PENDIENTE, clienteNombre);
+        EventoBitacoraResponse eb = new EventoBitacoraResponse(LocalDateTime.now(), pedidoGuardado.getId(), null, EstadoPedido.PENDIENTE, pedidoGuardado.getNombreCliente());
 
         // Comprobar que la bitacora tiene espacio
         if (bitacora.size() == LIMITE_BITACORA) {
@@ -89,7 +99,7 @@ public class PedidoServiceImple implements PedidoService{
         bitacora.addFirst(eb);
 
         // Convertir respuesta al tipo de return
-        return convertirAPedidoResponse(pd);
+        return convertirAPedidoResponse(pedidoGuardado);
     }
 
 
@@ -175,7 +185,7 @@ public class PedidoServiceImple implements PedidoService{
         Pedido pedidoActual = repo.save(pedido);
 
         registrarEvento(pedidoActual.getId(), estadoAnterior, pedidoActual.getEstado(), pedidoActual.getNombreCliente());
-        return Optional.of(convertirAPedidoResponse(pd));
+        return Optional.of(convertirAPedidoResponse(pedidoActual));
 
     }
 

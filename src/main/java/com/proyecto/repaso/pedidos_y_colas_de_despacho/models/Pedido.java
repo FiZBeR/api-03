@@ -56,9 +56,10 @@ public class Pedido {
 
     @Override
     public boolean equals(Object o) {
+        if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         Pedido pedido = (Pedido) o;
-        return Objects.equals(id, pedido.id);
+        return id != null && Objects.equals(id, pedido.id);
     }
 
     @Override
