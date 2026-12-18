@@ -1,10 +1,8 @@
 package com.proyecto.repaso.pedidos_y_colas_de_despacho.helpers;
 
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.dtos.DetallePedidoResponse;
-import com.proyecto.repaso.pedidos_y_colas_de_despacho.dtos.EventoBitacoraResponse;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.dtos.PedidoResponse;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.DetallePedido;
-import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.EstadoPedido;
 import com.proyecto.repaso.pedidos_y_colas_de_despacho.models.Pedido;
 
 import java.util.ArrayList;
